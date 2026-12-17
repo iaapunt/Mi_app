@@ -4,3 +4,4 @@ __pycache__/
 *backup*
 index_antes_*
 backend/server_*
+backend/media/

@@ -1,7 +1,7 @@
 // XaIA: primero intenta la red (así siempre ves la última versión);
 // si no hay conexión, usa la copia guardada de la interfaz.
 // Las llamadas a la IA (/chat, /vision, /status...) nunca se guardan.
-const CACHE_NAME = "xaia-v2";
+const CACHE_NAME = "xaia-v3";
 
 const ARCHIVOS = [
     "./",
