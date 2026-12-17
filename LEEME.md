@@ -22,7 +22,7 @@ nano backend/.env        # pega tus claves; Ctrl+O, Enter, Ctrl+X
 bash termux/instalar_widgets.sh
 ```
 Opcional: `python termux/google_login.py` (Google), `python termux/telegram_bot.py` (Telegram),
-`bash termux/instalar_opencode.sh` (OpenCode).
+`bash termux/instalar_opencode.sh` (OpenCode), `bash termux/instalar_claude_code.sh` (Claude Code).
 Abre XaIA en Chrome: http://127.0.0.1:5000
 
 ## Widgets (Termux:Widget, desde F-Droid)

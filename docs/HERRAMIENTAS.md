@@ -128,12 +128,28 @@ Solo si tienes Home Assistant en casa.
 
 > Si OpenCode no arranca en tu Termux, el script te explica el plan B (Debian dentro de Termux).
 
+## Claude Code (programar con tu Claude Pro)
+Claude Code es el agente de programación de Anthropic. **Usa tu suscripción Claude Pro**,
+así que no gasta API ni los 50 € de OpenAI (sí cuenta para tu límite de uso de Claude Pro).
+1. `bash ~/mi_app/termux/instalar_claude_code.sh`
+   (instala un Ubuntu ligero dentro de Termux y Claude Code con el instalador oficial; tarda unos minutos).
+2. Inicia sesión una vez:
+   ```
+   proot-distro login ubuntu --termux-home
+   claude
+   ```
+   Elige **Claude account**, abre el enlace, acepta, y luego escribe `/exit` y `exit`.
+3. En `.env`: `CLAUDE_CODE_DIR=~/proyectos` (la única carpeta donde podrá escribir).
+4. Prueba: "con Claude Code, crea una página web de mi tarjeta de visita". Te pedirá permiso antes.
+
 ---
 
 ## Enlaces (sin API)
 Estas no tienen API pública, así que XaIA **te las abre** en el móvil:
 - **Pomelli** (Google Labs): crea contenido de marketing con tu marca. "Abre Pomelli".
 - **Canva**: diseños para redes. "Abre Canva".
+- **Google Antigravity**: el editor de código con IA de Google. Es para el **ordenador**
+  (Windows, Mac o Linux), no para el móvil. "Abre Antigravity" te da el enlace de descarga.
 - **Google Vids**: crear vídeos con IA (guion, voz, clips). "Abre Google Vids".
   Tus vídeos de Vids se guardan en Drive, así que con Google conectado XaIA también los encuentra
   ("busca en mi Drive el vídeo de la presentación").

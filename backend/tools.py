@@ -18,8 +18,8 @@ Herramientas:
   Formularios:    Fillout (leer formularios y respuestas)
   Mensajes:       Telegram
   Casa:           Home Assistant
-  Programar:      OpenCode (escribe código en una carpeta del móvil)
-  Enlaces:        Pomelli, Canva, SSSInstagram, Google Vids, editor de Fillout
+  Programar:      OpenCode y Claude Code (escriben código en una carpeta del móvil)
+  Enlaces:        Pomelli, Canva, SSSInstagram, Google Vids, Antigravity, editor de Fillout
 """
 
 import base64
@@ -623,6 +623,49 @@ def opencode_programar(instruccion):
 
 
 # =================================================
+# CLAUDE CODE (usa tu suscripción Claude Pro, no la API)
+# Se instala en Ubuntu dentro de Termux: termux/instalar_claude_code.sh
+# =================================================
+
+tool("claudecode", "Claude Code (programar con tu Claude Pro)", needs=["CLAUDE_CODE_DIR"],
+     info="termux/instalar_claude_code.sh")
+
+
+def _claude_command(folder, instruccion):
+    """Devuelve (comando, carpeta) para ejecutar Claude Code sin preguntas."""
+    exe = shutil.which("claude")
+    if exe:
+        return [exe, "-p", instruccion], folder
+    if shutil.which("proot-distro"):
+        # Claude Code vive en Ubuntu; --termux-home hace que tu carpeta de Termux
+        # se vea igual dentro de Ubuntu.
+        home = Path.home()
+        try:
+            inside = "/root/" + str(folder.relative_to(home))
+        except ValueError:
+            raise ToolError("CLAUDE_CODE_DIR tiene que estar dentro de tu carpeta de Termux (~).")
+        script = 'cd "$1" && claude -p "$2"'
+        return (["proot-distro", "login", "ubuntu", "--termux-home", "--",
+                 "bash", "-lc", script, "xaia", inside, instruccion], home)
+    raise ToolError("Claude Code no está instalado. Ejecuta termux/instalar_claude_code.sh")
+
+
+@action("claudecode", "programar", CAMBIAR,
+        "Pide a Claude Code que escriba, arregle o explique código",
+        {"instruccion": "qué programar"},
+        summary=lambda a: (f"Dejar que Claude Code modifique archivos en {env('CLAUDE_CODE_DIR')} "
+                           f"(usa tu límite de Claude Pro):\n'{str(a.get('instruccion', ''))[:400]}'"))
+def claudecode_programar(instruccion):
+    folder = Path(os.path.expanduser(env("CLAUDE_CODE_DIR"))).resolve()
+    if not folder.is_dir():
+        raise ToolError(f"No existe la carpeta {folder}")
+    cmd, cwd = _claude_command(folder, str(instruccion))
+    p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=900)
+    out = (p.stdout or "") + (p.stderr or "")
+    return {"text": f"Claude Code terminó (código {p.returncode}):\n{out[-4000:]}"}
+
+
+# =================================================
 # ENLACES (sin API: XaIA te las abre)
 # =================================================
 
@@ -631,6 +674,8 @@ LINKS = {
     "canva": ("Canva (diseños)", "https://www.canva.com"),
     "sssinstagram": ("SSSInstagram (descargar tus reels y fotos)", "https://sssinstagram.com/es"),
     "vids": ("Google Vids (crear vídeos con IA)", "https://vids.google.com"),
+    "antigravity": ("Google Antigravity (editor de código con IA, para el PC)",
+                    "https://antigravity.google/download"),
 }
 
 def _opener(label, url):
@@ -719,7 +764,7 @@ _HINTS = re.compile(
     r"documento|notion|nota|tarea|formulario|fillout|encuesta|respuestas|telegram|"
     r"m[aá]ndame|env[ií]a|luz|luces|enchufe|casa|temperatura|enciende|apaga|"
     r"voz|audio|l[eé]elo|elevenlabs|pexels|unsplash|pixabay|tavily|brave|"
-    r"pomelli|canva|instagram|vids|reel|descarg|opencode|programa|c[oó]digo|abre",
+    r"pomelli|canva|instagram|vids|antigravity|claude code|reel|descarg|opencode|programa|c[oó]digo|abre",
     re.IGNORECASE)
 
 
