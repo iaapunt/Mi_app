@@ -15,6 +15,10 @@ user-scalable=no">
 
 <title>XaIA</title>
 
+<link rel="manifest" href="manifest.json">
+
+<link rel="icon" href="icons/icon-192.png">
+
 <style>
 
 *{
@@ -234,6 +238,23 @@ border-radius:20px;
 margin-top:12px;
 }
 
+.mode{
+width:100%;
+margin-top:10px;
+padding:12px;
+border-radius:16px;
+border:1px solid #24445c;
+background:#07101c;
+color:white;
+font-size:15px;
+}
+
+.approve{
+display:flex;
+gap:8px;
+margin-top:10px;
+}
+
 .bottom{
 position:fixed;
 bottom:0;
@@ -381,6 +402,11 @@ Hola Xavi 👋
 
 </div>
 
+<select id="aiMode" class="mode">
+<option value="auto">🤖 Auto (gratis primero)</option>
+<option value="team">👔 CEO + equipo de IAs</option>
+</select>
+
 <div class="input">
 
 <input
@@ -518,6 +544,43 @@ onclick="connectBluetooth()">
 
 <div class="tool">
 
+🧠 <b>IAs del equipo</b>
+
+<div
+id="providersList"
+class="note">
+Cargando...
+</div>
+
+</div>
+
+
+<br>
+
+
+<div class="tool">
+
+📊 <b>Gasto de hoy</b>
+
+<p
+id="usageStatus"
+class="note"
+style="white-space:pre-wrap">
+Cargando...
+</p>
+
+<button onclick="loadUsage()">
+🔄 Actualizar
+</button>
+
+</div>
+
+
+<br>
+
+
+<div class="tool">
+
 📱 <b>Dispositivos</b>
 
 <p class="note">
@@ -568,8 +631,12 @@ onclick="toggleXaIA()">
 
 <script>
 
+// Si abres XaIA desde http://127.0.0.1:5000 usa la misma dirección.
+// Si la abres desde otra web, usa el backend de este mismo móvil.
 const API =
-'http://192.168.0.28:5000';
+location.port === '5000'
+? location.origin
+: 'http://127.0.0.1:5000';
 
 let xaiaActive = true;
 
@@ -767,7 +834,53 @@ alert(
    CHAT
 ------------------------- */
 
-async function sendMessage(){
+function providerTag(data){
+
+if(data.team){
+return ' · 👔 CEO + equipo: '+data.team.join(', ');
+}
+if(data.provider_label){
+return ' · '+data.provider_label+(data.free===false?' 💳':' 🆓');
+}
+return '';
+
+}
+
+
+/* Pide permiso antes de gastar crédito de una IA de pago */
+function askApproval(data, onYes){
+
+const box =
+addMessage(
+'💳 Necesito tu permiso\n\n'+
+(data.reason || ('¿Uso '+data.provider_label+'?')),
+'ai'
+);
+
+const row = document.createElement('div');
+row.className = 'approve';
+
+const yes = document.createElement('button');
+yes.className = 'green';
+yes.innerText = '✅ Autorizar '+(data.provider_label || '');
+yes.onclick = () => { row.remove(); onYes(); };
+
+const no = document.createElement('button');
+no.className = 'danger';
+no.innerText = '❌ No';
+no.onclick = () => {
+row.remove();
+addMessage('👍 Vale, no gasto crédito.','ai');
+};
+
+row.appendChild(yes);
+row.appendChild(no);
+box.appendChild(row);
+
+}
+
+
+async function sendMessage(retry=null){
 
 if(!xaiaActive){
 
@@ -781,59 +894,72 @@ return;
 }
 
 const input =
-document.getElementById(
-'textInput'
-);
+document.getElementById('textInput');
 
 const text =
-input.value.trim();
+retry ? retry.text : input.value.trim();
 
 if(!text)return;
 
-input.value='';
+const mode =
+retry ? retry.mode :
+document.getElementById('aiMode').value;
 
-addMessage(
-text,
-'user'
-);
+if(!retry){
+input.value='';
+addMessage(text,'user');
+}
 
 const thinking =
 addMessage(
-'🤖 XaIA está pensando...',
+mode==='team'
+? '👔 El CEO está repartiendo la pregunta al equipo...'
+: '🤖 XaIA está pensando...',
 'ai'
 );
 
 try{
 
 const response =
-await fetch(
-API+'/chat',
-{
+await fetch(API+'/chat',{
 method:'POST',
-headers:{
-'Content-Type':
-'application/json'
-},
+headers:{'Content-Type':'application/json'},
 body:JSON.stringify({
-message:text
+message:text,
+provider:mode,
+approve_paid:!!(retry && retry.approved)
 })
-}
-);
+});
 
 const data =
 await response.json();
 
 thinking.remove();
 
+if(data.needs_approval){
+
+askApproval(data, () =>
+sendMessage({
+text:text,
+mode:data.provider,
+approved:true
+})
+);
+
+return;
+
+}
+
 if(data.reply){
 
 addMessage(
-'🤖 XaIA\n\n'+
+'🤖 XaIA'+providerTag(data)+'\n\n'+
 data.reply,
 'ai'
 );
 
 speak(data.reply);
+loadUsage();
 
 }else if(data.error){
 
@@ -861,6 +987,75 @@ addMessage(
 );
 
 }
+
+}
+
+
+/* -------------------------
+   IAs Y GASTO
+------------------------- */
+
+async function loadProviders(){
+
+try{
+
+const data =
+await (await fetch(API+'/providers')).json();
+
+const select =
+document.getElementById('aiMode');
+
+const list =
+document.getElementById('providersList');
+
+list.innerHTML = '';
+
+data.providers.forEach(p => {
+
+if(p.configured){
+const opt = document.createElement('option');
+opt.value = p.id;
+opt.innerText = (p.free?'🆓 ':'💳 ')+p.label;
+select.appendChild(opt);
+}
+
+const li = document.createElement('div');
+li.innerText =
+(p.configured?'🟢 ':'⚪ ')+p.label+
+(p.free?' · gratis':' · de pago')+
+(p.configured?'':' · sin clave');
+list.appendChild(li);
+
+});
+
+}catch(error){}
+
+}
+
+
+async function loadUsage(){
+
+try{
+
+const data =
+await (await fetch(API+'/usage')).json();
+
+const box =
+document.getElementById('usageStatus');
+
+if(!data.today.length){
+box.innerText = 'Hoy todavía no se ha usado ninguna IA.';
+return;
+}
+
+box.innerText =
+'🆓 Gratis: '+data.free_tokens+' tokens\n'+
+'💳 De pago: '+data.paid_tokens+' tokens\n\n'+
+data.today.map(r =>
+(r.free?'🆓 ':'💳 ')+r.label+': '+r.calls+' consultas, '+(r.tokens||0)+' tokens'
+).join('\n');
+
+}catch(error){}
 
 }
 
@@ -1201,177 +1396,60 @@ null;
 }
 
 
+async function analyzePhoto(approvePaid=false){
 
 if(!lastPhoto){
-
-alert(
-'📷 Primero captura una foto.'
-);
-
+alert('📷 Primero captura una foto.');
 return;
-
 }
 
 if(!xaiaActive){
-
-alert(
-'🛑 XaIA está apagada'
-);
-
+alert('🛑 XaIA está apagada');
 return;
-
 }
 
-addMessage(
-'🧠 XaIA está analizando la imagen...',
-'ai'
-);
+openPanel('chatPanel');
+
+const thinking =
+addMessage('🧠 XaIA está analizando la imagen...','ai');
 
 try{
 
 const response =
-await fetch(
-'http://192.168.0.28:5000/vision',
-{
+await fetch(API+'/vision',{
 method:'POST',
-
-headers:{
-'Content-Type':'application/json'
-},
-
+headers:{'Content-Type':'application/json'},
 body:JSON.stringify({
-
 image:lastPhoto,
-
+approve_paid:approvePaid,
 question:
 'Analiza esta imagen y dime claramente qué ves. Describe las personas, objetos, texto y detalles importantes que puedas identificar. No inventes nada.'
-
 })
+});
 
+const data = await response.json();
+thinking.remove();
+
+if(data.needs_approval){
+askApproval(data, () => analyzePhoto(true));
+return;
 }
-);
-
-const data =
-await response.json();
 
 if(!response.ok){
-
-throw new Error(
-data.error ||
-'Error al analizar la imagen'
-);
-
+throw new Error(data.error || 'Error al analizar la imagen');
 }
 
 addMessage(
-'👁️ XaIA: ' +
-(data.reply ||
-data.response ||
-data.message ||
-'No pude analizar la imagen.'),
+'👁️ XaIA'+providerTag(data)+'\n\n'+
+(data.reply || 'No pude analizar la imagen.'),
 'ai'
 );
 
 }catch(error){
 
-console.error(
-'Error de visión:',
-error
-);
-
-addMessage(
-'⚠️ No he podido analizar la imagen: ' +
-error.message,
-'ai'
-);
-
-}
-
-}
-async function analyzePhoto(){
-
-if(!lastPhoto){
-
-alert(
-'📷 Primero captura una foto.'
-);
-
-return;
-
-}
-
-if(!xaiaActive){
-
-alert(
-'🛑 XaIA está apagada'
-);
-
-return;
-
-}
-
-addMessage(
-'🧠 XaIA está analizando la imagen...',
-'ai'
-);
-
-try{
-
-const response =
-await fetch(
-'http://192.168.0.28:5000/vision',
-{
-method:'POST',
-
-headers:{
-'Content-Type':'application/json'
-},
-
-body:JSON.stringify({
-
-image:lastPhoto,
-
-question:
-'Analiza esta imagen y dime claramente qué ves. Describe las personas, objetos, texto y detalles importantes que puedas identificar. No inventes nada.'
-
-})
-
-}
-);
-
-const data =
-await response.json();
-
-if(!response.ok){
-
-throw new Error(
-data.error ||
-'Error al analizar la imagen'
-);
-
-}
-
-addMessage(
-'👁️ XaIA: ' +
-(data.reply ||
-data.response ||
-data.message ||
-'No pude analizar la imagen.'),
-'ai'
-);
-
-}catch(error){
-
-console.error(
-'Error de visión:',
-error
-);
-
-addMessage(
-'⚠️ No he podido analizar la imagen: ' +
-error.message,
-'ai'
-);
+thinking.remove();
+console.error('Error de visión:', error);
+addMessage('⚠️ No he podido analizar la imagen: '+error.message,'ai');
 
 }
 
@@ -1489,6 +1567,16 @@ checkWifi
 checkWifi();
 
 updateXaIAStatus();
+
+loadProviders();
+
+loadUsage();
+
+if('serviceWorker' in navigator){
+navigator.serviceWorker
+.register('service-worker.js')
+.catch(()=>{});
+}
 
 setInterval(
 updateXaIAStatus,
