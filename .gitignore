@@ -1,0 +1,6 @@
+*.db
+__pycache__/
+.env
+*backup*
+index_antes_*
+backend/server_*
