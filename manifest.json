@@ -1,11 +1,14 @@
 {
-  "name": "Mi primera aplicación",
-  "short_name": "Mi App",
-  "start_url": "/",
+  "name": "XaIA · Tu asistente personal inteligente",
+  "short_name": "XaIA",
+  "start_url": "./",
+  "scope": "./",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#ffffff",
-  "description": "Mi primera aplicación creada desde Termux"
+  "background_color": "#050b16",
+  "theme_color": "#050b16",
+  "description": "Asistente personal de Xavi con un equipo de IAs",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
 }
-0
-
