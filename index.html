@@ -249,6 +249,29 @@ color:white;
 font-size:15px;
 }
 
+.media{
+display:flex;
+flex-wrap:wrap;
+gap:6px;
+margin-top:10px;
+}
+
+.media img{
+width:31%;
+border-radius:10px;
+object-fit:cover;
+aspect-ratio:1;
+}
+
+.media video,.media audio{
+width:100%;
+}
+
+.media a{
+color:#5ee7ff;
+word-break:break-all;
+}
+
 .approve{
 display:flex;
 gap:8px;
@@ -551,6 +574,28 @@ id="providersList"
 class="note">
 Cargando...
 </div>
+
+</div>
+
+
+<br>
+
+
+<div class="tool">
+
+🧰 <b>Herramientas conectadas</b>
+
+<div
+id="toolsList"
+class="note"
+style="white-space:pre-wrap">
+Cargando...
+</div>
+
+<label class="note">
+<input type="checkbox" id="elevenVoice" onchange="localStorage.setItem('xaiaElevenVoice',this.checked)">
+🗣️ Responder con voz de ElevenLabs (gasta créditos de ElevenLabs)
+</label>
 
 </div>
 
@@ -880,6 +925,85 @@ box.appendChild(row);
 }
 
 
+/* Pide permiso antes de una acción que cambia algo (enviar, crear, encender...) */
+function askToolApproval(data, onYes){
+
+const box =
+addMessage(
+'🔧 Quiero usar '+(data.tool_label||data.tool)+'\n\n'+
+data.reason+'\n\n¿Lo hago?',
+'ai'
+);
+
+const row = document.createElement('div');
+row.className = 'approve';
+
+const yes = document.createElement('button');
+yes.className = 'green';
+yes.innerText = '✅ Sí, hazlo';
+yes.onclick = () => { row.remove(); onYes(); };
+
+const no = document.createElement('button');
+no.className = 'danger';
+no.innerText = '❌ No';
+no.onclick = () => {
+row.remove();
+addMessage('👍 Vale, no hago nada.','ai');
+};
+
+row.appendChild(yes);
+row.appendChild(no);
+box.appendChild(row);
+
+}
+
+
+/* Muestra fotos, vídeos, audios y enlaces que trae una herramienta */
+function showMedia(box, media){
+
+if(!media || !media.length) return;
+
+const wrap = document.createElement('div');
+wrap.className = 'media';
+
+media.forEach(m => {
+
+const url = m.url.startsWith('/') ? API+m.url : m.url;
+let el;
+
+if(m.type==='image'){
+el = document.createElement('a');
+el.href = m.link || url;
+el.target = '_blank';
+const img = document.createElement('img');
+img.src = url;
+img.alt = m.credit ? 'Foto de '+m.credit : 'foto';
+el.appendChild(img);
+}else if(m.type==='video'){
+el = document.createElement('video');
+el.src = url;
+el.controls = true;
+}else if(m.type==='audio'){
+el = document.createElement('audio');
+el.src = url;
+el.controls = true;
+el.autoplay = true;
+}else{
+el = document.createElement('a');
+el.href = url;
+el.target = '_blank';
+el.innerText = '🔗 '+url;
+}
+
+wrap.appendChild(el);
+
+});
+
+box.appendChild(wrap);
+
+}
+
+
 async function sendMessage(retry=null){
 
 if(!xaiaActive){
@@ -927,7 +1051,8 @@ headers:{'Content-Type':'application/json'},
 body:JSON.stringify({
 message:text,
 provider:mode,
-approve_paid:!!(retry && retry.approved)
+approve_paid:!!(retry && retry.approved),
+run_tool:(retry && retry.runTool) || null
 })
 });
 
@@ -936,13 +1061,29 @@ await response.json();
 
 thinking.remove();
 
+if(data.needs_tool_approval){
+
+askToolApproval(data, () =>
+sendMessage({
+text:text,
+mode:mode,
+approved:!!(retry && retry.approved),
+runTool:{tool:data.tool, action:data.action, args:data.args}
+})
+);
+
+return;
+
+}
+
 if(data.needs_approval){
 
 askApproval(data, () =>
 sendMessage({
 text:text,
 mode:data.provider,
-approved:true
+approved:true,
+runTool:(retry && retry.runTool) || null
 })
 );
 
@@ -952,13 +1093,19 @@ return;
 
 if(data.reply){
 
+const box =
 addMessage(
-'🤖 XaIA'+providerTag(data)+'\n\n'+
+'🤖 XaIA'+providerTag(data)+
+(data.tool?' · 🔧 '+data.tool:'')+'\n\n'+
 data.reply,
 'ai'
 );
 
+showMedia(box, data.media);
+
+if(!(data.media||[]).some(m => m.type==='audio')){
 speak(data.reply);
+}
 loadUsage();
 
 }else if(data.error){
@@ -1027,6 +1174,30 @@ li.innerText =
 list.appendChild(li);
 
 });
+
+}catch(error){}
+
+}
+
+
+async function loadTools(){
+
+try{
+
+const data =
+await (await fetch(API+'/tools')).json();
+
+const ok = data.tools.filter(t => t.configured);
+const off = data.tools.filter(t => !t.configured);
+
+document.getElementById('toolsList').innerText =
+ok.map(t => '🟢 '+t.label).join('\n')+
+(off.length ? '\n\n⚪ Sin clave todavía:\n'+off.map(t => t.label).join('\n') : '');
+
+const eleven = data.tools.find(t => t.id==='elevenlabs');
+const box = document.getElementById('elevenVoice');
+box.disabled = !(eleven && eleven.configured);
+box.checked = !box.disabled && localStorage.getItem('xaiaElevenVoice')==='true';
 
 }catch(error){}
 
@@ -1244,10 +1415,35 @@ null;
    ALTAVOZ
 ------------------------- */
 
+let elevenAudio = null;
+
 function speak(text){
 
 if(!xaiaActive)
 return;
+
+const eleven = document.getElementById('elevenVoice');
+
+if(eleven && eleven.checked){
+
+fetch(API+'/tts',{
+method:'POST',
+headers:{'Content-Type':'application/json'},
+body:JSON.stringify({text:text})
+})
+.then(r => r.json())
+.then(d => {
+if(d.audio){
+if(elevenAudio) elevenAudio.pause();
+elevenAudio = new Audio(API+d.audio);
+elevenAudio.play();
+}
+})
+.catch(() => {});
+
+return;
+
+}
 
 if(
 !'speechSynthesis'
@@ -1569,6 +1765,7 @@ checkWifi();
 updateXaIAStatus();
 
 loadProviders();
+loadTools();
 
 loadUsage();
 

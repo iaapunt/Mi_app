@@ -34,6 +34,7 @@ def load_env_file(path):
 load_env_file(BACKEND_DIR / ".env")
 
 import ai_router  # noqa: E402  (después de cargar .env)
+import tools  # noqa: E402
 
 app = Flask(__name__)
 
@@ -267,6 +268,14 @@ def icons(filename):
     return send_from_directory(APP_DIR / "icons", filename)
 
 
+@app.route("/media/<path:filename>")
+def media(filename):
+    """Audios creados por XaIA (ElevenLabs)."""
+    if "/" in filename or not filename.endswith(".mp3"):
+        abort(404)
+    return send_from_directory(tools.MEDIA_DIR, filename)
+
+
 @app.route("/info")
 def info():
 
@@ -320,6 +329,74 @@ def providers():
 
 
 # -------------------------------------------------
+# HERRAMIENTAS (Pexels, ElevenLabs, Google, Notion, Telegram...)
+# -------------------------------------------------
+
+@app.route("/tools", methods=["GET"])
+def tools_list():
+    """Qué herramientas hay y cuáles tienen clave. Nunca muestra las claves."""
+    return jsonify({"tools": tools.list_tools()})
+
+
+def tool_approval_json(need, message=None):
+    return {
+        "needs_tool_approval": True,
+        "tool": need.tool,
+        "action": need.action,
+        "args": need.args,
+        "tool_label": tools.TOOLS[need.tool]["label"],
+        "reason": need.summary,
+        "message": message,
+    }
+
+
+@app.route("/tools/run", methods=["POST"])
+def tools_run():
+    """Ejecuta una herramienta. Las que cambian algo necesitan "approve": true."""
+    if not xaia_activa:
+        return jsonify({"error": "XaIA está apagada"}), 503
+    data = request.get_json(silent=True) or {}
+    try:
+        result = tools.run(str(data.get("tool", "")), str(data.get("action", "")),
+                           data.get("args") or {}, approved=data.get("approve") is True)
+    except tools.NeedsToolApproval as need:
+        return jsonify(tool_approval_json(need))
+    except tools.ToolError as error:
+        return jsonify({"error": str(error)}), 502
+    return jsonify({"status": "ok", **result})
+
+
+@app.route("/tts", methods=["POST"])
+def tts():
+    """Texto -> audio con ElevenLabs."""
+    data = request.get_json(silent=True) or {}
+    text = str(data.get("text", "")).strip()
+    if not text:
+        return jsonify({"error": "No hay texto"}), 400
+    try:
+        result = tools.run("elevenlabs", "hablar", {"texto": text})
+    except tools.ToolError as error:
+        return jsonify({"error": str(error)}), 502
+    return jsonify({"status": "ok", "audio": result["media"][0]["url"]})
+
+
+@app.route("/transcribe", methods=["POST"])
+def transcribe():
+    """Audio -> texto con Whisper en Groq (gratis). Archivo en el campo "audio"."""
+    if not tools.configured("whisper"):
+        return jsonify({"error": "Falta GROQ_API_KEY en backend/.env"}), 400
+    upload = request.files.get("audio")
+    if not upload:
+        return jsonify({"error": "No se recibió audio"}), 400
+    audio = upload.read(25_000_000)
+    try:
+        text = tools.transcribe(audio, upload.filename or "audio.webm")
+    except Exception as error:
+        return jsonify({"error": f"Whisper ha fallado ({type(error).__name__})"}), 502
+    return jsonify({"status": "ok", "text": text})
+
+
+# -------------------------------------------------
 # CHAT (con el agente CEO que controla las IAs)
 # -------------------------------------------------
 
@@ -364,20 +441,53 @@ def chat():
     ]
     memories = get_memories(20)
 
+    # ---- Herramientas: el CEO decide si hace falta una ----
+    # "run_tool" llega cuando pulsas "Autorizar" en una acción que cambia algo.
+    tool_result = None
+    pending = data.get("run_tool") if isinstance(data.get("run_tool"), dict) else None
+    try:
+        if pending:
+            tool_result = tools.run(str(pending.get("tool", "")), str(pending.get("action", "")),
+                                    pending.get("args") or {}, approved=True)
+        elif data.get("use_tools", True) is not False:
+            def planner_ask(build):
+                # El planificador solo usa IAs gratuitas y nunca ve tus memorias.
+                text, _ = ai_router.ask(lambda private_ok: build(False), timeout=30)
+                return text
+            chosen = tools.plan(user_message, planner_ask)
+            if chosen:
+                tool_result = tools.run(chosen["tool"], chosen["action"], chosen["args"])
+    except tools.NeedsToolApproval as need:
+        return jsonify(tool_approval_json(need, user_message))
+    except tools.ToolError as error:
+        tool_result = {"text": f"(La herramienta falló: {error})", "media": [],
+                       "label": "herramienta", "private": False, "tool": None}
+
     def build_messages(private_ok):
         system = SYSTEM_PROMPT
         if private_ok and memories:
             memory_text = "\n".join(f"- {m}" for m in memories)
             system += "\n\nMEMORIAS IMPORTANTES DEL USUARIO:\n" + memory_text
+        if tool_result and (private_ok or not tool_result["private"]):
+            system += (
+                f"\n\nRESULTADO DE LA HERRAMIENTA {tool_result['label']} "
+                "(úsalo para responder; si hay fotos, vídeos o audio la app ya los "
+                "muestra, no copies los enlaces):\n" + tool_result["text"][:12000])
         return [{"role": "system", "content": system}] + recent_messages
+
+    # Si la herramienta trae datos tuyos (correo, agenda...), solo responden
+    # IAs que no guardan datos.
+    only = None
+    if tool_result and tool_result["private"]:
+        only = [n for n, p in ai_router.PROVIDERS.items() if p["private_ok"]]
 
     team_members = None
     try:
-        if mode == "team" and not provider:
+        if mode == "team" and not provider and not only:
             ai_reply, team_members, used = ai_router.team(build_messages, user_message)
         else:
             ai_reply, used = ai_router.ask(
-                build_messages, provider=provider, allow_paid=approve_paid)
+                build_messages, provider=provider, allow_paid=approve_paid, only=only)
     except ai_router.NeedsApproval as need:
         return jsonify({
             "needs_approval": True,
@@ -403,6 +513,8 @@ def chat():
         "provider_label": ai_router.PROVIDERS[used]["label"],
         "free": ai_router.is_free(used),
         "team": [ai_router.PROVIDERS[n]["label"] for n in team_members] if team_members else None,
+        "tool": tool_result.get("label") if tool_result and tool_result.get("tool") else None,
+        "media": tool_result["media"] if tool_result else [],
         "memory_messages": get_memory_count()
     })
 
@@ -502,9 +614,12 @@ if __name__ == "__main__":
     host = os.environ.get("XAIA_HOST", "127.0.0.1")
     port = int(os.environ.get("XAIA_PORT", "5000"))
     activas = [p["label"] for p in ai_router.list_providers() if p["configured"]]
+    herramientas = [t["label"].split(" (")[0] for t in tools.list_tools()
+                    if t["configured"] and t["needs"]]
 
     print("🤖 XaIA CORE iniciándose...")
     print("🧠 IAs con clave: " + (", ".join(activas) or "ninguna (revisa backend/.env)"))
+    print("🧰 Herramientas: " + (", ".join(herramientas) or "solo enlaces (revisa backend/.env)"))
     print("💾 Memoria: SQLite persistente")
     print(f"🌐 Abre en el móvil: http://127.0.0.1:{port}")
 
